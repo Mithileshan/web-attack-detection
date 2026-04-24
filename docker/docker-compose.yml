@@ -1,0 +1,26 @@
+version: "3.9"
+
+networks:
+  web-lab:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.24.0.0/24
+
+services:
+
+  # ── DVWA target ───────────────────────────────────────────────────────────
+  dvwa:
+    image: vulnerables/web-dvwa
+    container_name: dvwa
+    hostname: webapp-01
+    networks:
+      web-lab:
+        ipv4_address: 172.24.0.200
+    ports:
+      - "8080:80"   # http://localhost:8080  admin/password
+    restart: unless-stopped
+
+  # ── MySQL (DVWA dependency — already bundled in the image above) ──────────
+  # The vulnerables/web-dvwa image includes MySQL internally.
+  # If you prefer a split image use citizenstig/dvwa instead.

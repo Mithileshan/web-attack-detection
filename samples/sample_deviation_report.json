@@ -1,0 +1,31 @@
+{
+  "analysis_time": "2026-04-24T17:30:14+00:00",
+  "threshold_sigma": 2.0,
+  "baseline_summary": {
+    "total_requests": 412,
+    "per_minute_rate": { "mean": 4.12, "std": 1.43 },
+    "uri_entropy": 0.31,
+    "error_rate_4xx": 0.024
+  },
+  "attack_summary": {
+    "total_requests": 8341,
+    "per_minute_rate": { "mean": 139.02, "std": 87.44 },
+    "error_rate_4xx": 0.412,
+    "uri_entropy": 0.89,
+    "unique_uri_count": 3201,
+    "attack_signatures_hit": {
+      "sqli_union":     47,
+      "sqli_quote":    183,
+      "traversal_dot":  62,
+      "scanner_ua":    6024
+    },
+    "scanner_user_agents": ["sqlmap/1.7.11", "Nikto/2.1.6"]
+  },
+  "deviations": [
+    { "metric": "request_rate",     "baseline_mean": 4.12,  "baseline_std": 1.43, "attack_value": 139.02, "z_score": 94.34, "flagged": true,  "severity": "CRITICAL" },
+    { "metric": "error_rate_4xx",   "baseline_mean": 0.024, "baseline_std": 0.02, "attack_value": 0.412,  "z_score": 19.40, "flagged": true,  "severity": "CRITICAL" },
+    { "metric": "uri_entropy",      "baseline_mean": 0.31,  "baseline_std": 0.05, "attack_value": 0.89,   "z_score": 11.60, "flagged": true,  "severity": "CRITICAL" },
+    { "metric": "response_size_mean","baseline_mean": 4821,  "baseline_std": 312,  "attack_value": 2103,   "z_score": -8.71, "flagged": true,  "severity": "CRITICAL" }
+  ],
+  "flagged_count": 4
+}

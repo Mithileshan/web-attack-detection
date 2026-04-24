@@ -1,0 +1,119 @@
+| ============================================================
+| Splunk SPL — Web Attack Detection & Baseline Deviation
+| ============================================================
+| Assumes Apache/Nginx access logs ingested as sourcetype=access_combined
+| or structured JSON from DVWA (Content-Type: application/json responses)
+
+
+| ── R1: SQL Injection signatures in URI ─────────────────────────────────────
+| Matches the most reliable SQLi patterns in the request URI.
+| Rate: very low false positive — these strings don't appear in legitimate URIs.
+
+index=web sourcetype=access_combined
+| rex field=_raw "\"(?:GET|POST)\s+(?P<uri>\S+)"
+| where match(uri, "(?i)union.*select|select.*from|insert.*into|drop.*table") OR
+        match(uri, "(?i)'|%27|%2527") OR
+        match(uri, "(?i)1=1|'or'|' or ") OR
+        match(uri, "(?i)--\s|#\s|/\*.*\*/")
+| eval attack_type = "SQLi"
+| table _time, clientip, uri, status, attack_type
+| sort - _time
+
+
+| ── R2: Directory traversal ─────────────────────────────────────────────────
+
+index=web sourcetype=access_combined
+| rex field=_raw "\"(?:GET|POST)\s+(?P<uri>\S+)"
+| where match(uri, "(?i)\.\./|%2e%2e|%252e%252e|\.\.%2f") OR
+        match(uri, "(?i)/etc/passwd|/etc/shadow|/proc/version|/windows/system32")
+| eval attack_type = "directory_traversal"
+| table _time, clientip, uri, status, attack_type
+| sort - _time
+
+
+| ── R3: XSS patterns ────────────────────────────────────────────────────────
+
+index=web sourcetype=access_combined
+| rex field=_raw "\"(?:GET|POST)\s+(?P<uri>\S+)"
+| where match(uri, "(?i)<script|%3cscript|javascript:") OR
+        match(uri, "(?i)onerror=|onload=|onclick=|onmouseover=") OR
+        match(uri, "(?i)<svg.*onload|<img.*onerror")
+| eval attack_type = "xss"
+| table _time, clientip, uri, status, attack_type
+| sort - _time
+
+
+| ── R4: Error rate spike (>30% 4xx/5xx in 1-minute window) ─────────────────
+| SQL injection against DVWA generates 200 responses (it just shows error text)
+| but directory traversal and Nikto scanning produce many 404/403 responses.
+
+index=web sourcetype=access_combined
+| bin _time span=1m
+| stats
+    count                               as total_requests
+    count(eval(status >= 400))          as error_requests
+  by _time, clientip
+| eval error_rate = round(error_requests / total_requests, 4)
+| where error_rate > 0.30 AND total_requests >= 10
+| eval attack_type = "error_rate_spike"
+| table _time, clientip, total_requests, error_requests, error_rate, attack_type
+| sort - error_rate
+
+
+| ── R5: Rapid-fire requests from single IP (>50 req/min) ────────────────────
+| Catches Hydra brute-force and Nikto scans.
+
+index=web sourcetype=access_combined
+| bin _time span=1m
+| stats count as req_per_min by _time, clientip
+| where req_per_min > 50
+| eval attack_type = "rate_abuse"
+| table _time, clientip, req_per_min, attack_type
+| sort - req_per_min
+
+
+| ── R6: Known scanner user-agents ──────────────────────────────────────────
+
+index=web sourcetype=access_combined
+| rex field=_raw "\"(?P<ua>[^\"]{5,})\"$"
+| where match(ua, "(?i)sqlmap|nikto|nmap|masscan|nuclei|nessus|openvas|acunetix|burp")
+| stats count by clientip, ua
+| sort - count
+| rename clientip as "Attacker IP", ua as "Scanner User-Agent", count as Requests
+
+
+| ── R7: Baseline deviation — request rate z-score ───────────────────────────
+| Compare current rate to 7-day historical baseline using streamstats.
+| This is the SIEM equivalent of what deviation_analysis.py does offline.
+
+index=web sourcetype=access_combined
+| bin _time span=1m
+| stats count as req_per_min by _time, clientip
+| streamstats window=10080    /* 7 days × 1440 min */
+    avg(req_per_min) as baseline_mean
+    stdev(req_per_min) as baseline_std
+  by clientip
+| eval z_score = if(baseline_std > 0,
+    round((req_per_min - baseline_mean) / baseline_std, 2),
+    null()
+  )
+| where z_score > 2.0
+| eval severity = case(z_score > 5, "CRITICAL", z_score > 3, "HIGH", true(), "MEDIUM")
+| table _time, clientip, req_per_min, baseline_mean, z_score, severity
+| sort - z_score
+
+
+| ── R8: URI entropy spike (scanning/fuzzing detection) ──────────────────────
+| High-entropy URI patterns indicate fuzzing/scanning (many unique paths).
+| Uses approximated entropy via unique URI count ratio.
+
+index=web sourcetype=access_combined
+| rex field=_raw "\"(?:GET|POST)\s+(?P<uri>[^\s?]+)"
+| bin _time span=5m
+| stats dc(uri) as unique_uris, count as total_req by _time, clientip
+| eval uri_diversity = round(unique_uris / total_req, 3)
+| where uri_diversity > 0.7 AND total_req > 20
+    /* uri_diversity > 0.7: 70%+ of requests target unique paths = scanning */
+| eval attack_type = "uri_scanning"
+| table _time, clientip, unique_uris, total_req, uri_diversity, attack_type
+| sort - uri_diversity
